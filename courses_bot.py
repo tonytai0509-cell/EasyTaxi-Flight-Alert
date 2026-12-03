@@ -1211,6 +1211,9 @@ input::placeholder{color:var(--hint);opacity:.7;font-weight:400}
 .maintenant{flex:0 0 auto;padding:0 18px;border:2px solid var(--btn);border-radius:14px;background:transparent;color:var(--btn);font:600 16px "Poppins",-apple-system,Roboto,sans-serif}
 .maintenant.actif{background:var(--btn);color:var(--btnfg)}
 .champ{position:relative}
+.raccourcis{display:flex;gap:6px;margin:6px 0 2px;white-space:nowrap}
+.raccourcis button{flex:1;min-width:0;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:999px;padding:5px 4px;font-size:12.5px;font-weight:600;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.raccourcis button.choisi{background:#2481cc;border-color:#2481cc;color:#fff}
 .liste{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:20;background:var(--bg);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 28px rgba(0,0,0,.28);overflow:hidden;display:none}
 .liste div{padding:12px 16px;border-top:1px solid var(--line);font-size:16px;font-weight:500}
 .liste div:first-child{border-top:0}
@@ -1264,9 +1267,11 @@ input::placeholder{color:var(--hint);opacity:.7;font-weight:400}
 
 <label for="depart">Départ</label>
 <div class="champ"><input id="depart" placeholder="Ex : Gare de Nice" autocomplete="off" maxlength="120"><div class="liste" id="liste-depart"></div></div>
+<div class="raccourcis" data-pour="depart"><button type="button" data-adr="Hôpital Les Sources, Nice">Sources</button><button type="button" data-adr="Cyclotron, 227 avenue de la Lanterne, Nice">Cyclotron</button><button type="button" data-adr="Hôpital Pasteur 2, Nice">Pasteur</button><button type="button" data-adr="Hôpital de l'Archet, Nice">L'Archet</button></div>
 
 <label for="arrivee">Arrivée</label>
 <div class="champ"><input id="arrivee" placeholder="Ex : Aéroport Nice" autocomplete="off" maxlength="120"><div class="liste" id="liste-arrivee"></div></div>
+<div class="raccourcis" data-pour="arrivee"><button type="button" data-adr="Hôpital Les Sources, Nice">Sources</button><button type="button" data-adr="Cyclotron, 227 avenue de la Lanterne, Nice">Cyclotron</button><button type="button" data-adr="Hôpital Pasteur 2, Nice">Pasteur</button><button type="button" data-adr="Hôpital de l'Archet, Nice">L'Archet</button></div>
 
 <label for="commentaire">Commentaire (facultatif)</label>
 <input id="commentaire" placeholder="Ex : 2 passagers, bagages" autocomplete="off" maxlength="120">
@@ -1411,6 +1416,16 @@ function suggestions(idInput,idListe){
 }
 suggestions("depart","liste-depart");
 suggestions("arrivee","liste-arrivee");
+/* Raccourcis sous Départ / Arrivée : un appui remplit l'adresse */
+document.querySelectorAll(".raccourcis").forEach(function(r){
+  var inp=$(r.getAttribute("data-pour"));
+  function maj(){Array.prototype.forEach.call(r.children,function(b){b.classList.toggle("choisi",b.getAttribute("data-adr")===inp.value);});}
+  Array.prototype.forEach.call(r.children,function(b){
+    b.addEventListener("click",function(){inp.value=b.getAttribute("data-adr");maj();tap();inp.dispatchEvent(new Event("change"));});
+  });
+  inp.addEventListener("input",maj);inp.addEventListener("change",maj);
+  r.maj=maj;
+});
 
 /* Raccourcis à l'écrit : taper « pasteur », « tzanck », « T2 »... en sortant du champ le remplace par le nom complet */
 var ETAB=[
@@ -1523,6 +1538,7 @@ $("plus").addEventListener("click",function(){
   if(lot.length>=9){$("msg").textContent="10 courses maximum par envoi.";return;}
   tap();lot.push(d);$("msg").textContent="";
   $("depart").value="";$("arrivee").value="";$("commentaire").value="";$("hh").value="";$("mm").value="";
+  document.querySelectorAll(".raccourcis").forEach(function(r){if(r.maj)r.maj();});
   urgent=false;$("urgent").classList.remove("actif");tirage=false;$("tirage").classList.remove("actif");
   if(demain){$("hh").focus();}else{majMaintenant(true);}   /* le jour reste celui de la course d'avant */
   afficherLot();window.scrollTo(0,0);
