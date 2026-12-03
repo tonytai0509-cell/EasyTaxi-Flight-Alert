@@ -65,6 +65,10 @@ RAPPEL_SECONDES = int(os.getenv("COURSES_RAPPEL_SECONDES", "300"))
 # Course non prise : la bulle est reposée en bas du groupe toutes les 3 min, 2 fois (la 2e en rouge).
 RELANCE_SECONDES = int(os.getenv("COURSES_RELANCE_SECONDES", "180"))
 RELANCES_MAX = 2
+# Course « maintenant » : minuteur de 60 s affiché dans la bulle, mis à jour toutes les 5 s
+# (pas à la seconde : Telegram freine un bot qui modifie trop souvent ses messages).
+MINUTEUR_SECONDES = 60
+MINUTEUR_PAS = 5
 EXPIRATION_MINUTES = int(os.getenv("COURSES_EXPIRATION_MINUTES", "120"))
 WIZARD_TIMEOUT_SECONDES = int(os.getenv("COURSES_WIZARD_TIMEOUT", "180"))
 CONSERVATION_JOURS = 7
@@ -690,6 +694,38 @@ def niveau_relance(c):
     return state.get("lots", {}).get(c["lot"], {}).get("relance", 0)
 
 
+def minuteur(c, now=None):
+    """Secondes restantes (par pas de 5), 0 si le délai est écoulé, None si pas de minuteur."""
+    if (c["statut"] != "open" or str(c.get("heure", "")).lower() != "maintenant" or c.get("caree")
+            or c.get("demain") or c.get("tirage") or not c.get("lot")):
+        return None
+    reste = MINUTEUR_SECONDES - ((now or time.time()) - c["cree_ts"])
+    return max(0, -(-int(reste) // MINUTEUR_PAS) * MINUTEUR_PAS) if reste > 0 else 0
+
+
+def boucle_minuteurs():
+    """Toutes les secondes : met à jour les bulles dont le minuteur affiché a changé."""
+    while True:
+        time.sleep(1)
+        try:
+            with LOCK:
+                now = time.time()
+                for lot, info in list(state.get("lots", {}).items()):
+                    courses = courses_lot(lot)
+                    valeurs = [minuteur(c, now) for c in courses]
+                    if all(v is None for v in valeurs):
+                        continue
+                    if any(v is not None and now - c["cree_ts"] > MINUTEUR_SECONDES + 30
+                           for v, c in zip(valeurs, courses)) and info.get("minuteur_aff") is None:
+                        continue   # course ancienne (avant une mise à jour) : pas de minuteur après coup
+                    if valeurs != info.get("minuteur_aff"):
+                        info["minuteur_aff"] = valeurs
+                        with dans(info.get("chat")):
+                            maj_lot(lot)
+        except Exception:
+            logger.exception("Minuteur des courses")
+
+
 def relancable(c):
     return (c["statut"] == "open" and not c.get("caree") and not c.get("demain")
             and not c.get("tirage"))
@@ -742,6 +778,9 @@ def ligne_bulle(c):
         t += f"\n👤 <b>{echapper(p.get('nom') or '?')}</b>" + (f" · 📞 {tels}" if tels else "")
     if s == "open" and niveau_relance(c) == 1 and relancable(c):
         t += f"\n🔁 <b>Toujours libre</b> · relance 1/{RELANCES_MAX}"
+    m = minuteur(c)
+    if m is not None:
+        t += f"\n⏱ <b>{m} s</b> pour réagir" if m > 0 else "\n⌛ <b>Délai écoulé</b>"
     if s == "open" and c.get("refus"):
         t += "\n❌ " + ", ".join(echapper(prenom(n)) for n in c["refus"].values())
     if s == "open" and c.get("proches"):
@@ -2838,6 +2877,7 @@ def main():
                 envoyer_clavier()
     except Exception:
         logger.exception("Envoi du clavier au démarrage impossible")
+    threading.Thread(target=boucle_minuteurs, daemon=True).start()
     while True:
         try:
             d = api("getUpdates", _timeout=25, offset=state["offset"], timeout=10,
