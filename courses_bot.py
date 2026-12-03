@@ -1340,7 +1340,12 @@ $("dem").addEventListener("click",function(){tap();majJour(true);});
 /* Adresses : suggestions (facultatives, on peut toujours écrire librement) */
 function suggestions(idInput,idListe){
   var inp=$(idInput),liste=$(idListe),minuteur=null,ctl=null,appui=null;
-  function cacher(){liste.style.display="none";liste.innerHTML="";appui=null;}
+  function cacher(){
+    /* Liste qui se ferme (choix, défilement, clavier qui se range) : les raccourcis en dessous
+       ignorent les appuis pendant un court instant, pour ne pas être touchés par erreur. */
+    if(liste.style.display==="block")window.__choixAdresse=Date.now();
+    liste.style.display="none";liste.innerHTML="";appui=null;
+  }
   function libelle(f){
     var p=f.properties||{};
     var principal=p.name||p.street||"";
@@ -1381,6 +1386,9 @@ function suggestions(idInput,idListe){
         var bouge=Math.abs(e.clientY-appui.y)>8||Math.abs(e.clientX-appui.x)>8,long=Date.now()-appui.t>600;
         appui=null;
         if(bouge||long)return;
+        /* La liste se ferme juste après : le « clic » qui suit le doigt levé tomberait sur les
+           raccourcis d'hôpitaux en dessous. On note l'instant pour que ces raccourcis l'ignorent. */
+        window.__choixAdresse=Date.now();
         inp.value=l.texte;cacher();tap();
       });
       d.addEventListener("pointercancel",function(){appui=null;});
@@ -1421,7 +1429,13 @@ document.querySelectorAll(".raccourcis").forEach(function(r){
   var inp=$(r.getAttribute("data-pour"));
   function maj(){Array.prototype.forEach.call(r.children,function(b){b.classList.toggle("choisi",b.getAttribute("data-adr")===inp.value);});}
   Array.prototype.forEach.call(r.children,function(b){
-    b.addEventListener("click",function(){inp.value=b.getAttribute("data-adr");maj();tap();inp.dispatchEvent(new Event("change"));});
+    b.addEventListener("click",function(e){
+      /* Ignoré juste après le choix d'une adresse dans la liste, ou si une liste est ouverte
+         au-dessus : c'était un appui sur la liste, pas sur ce raccourci. */
+      var listeOuverte=Array.prototype.some.call(document.querySelectorAll(".liste"),function(l){return l.style.display==="block";});
+      if(listeOuverte||Date.now()-(window.__choixAdresse||0)<800){e.preventDefault();return;}
+      inp.value=b.getAttribute("data-adr");maj();tap();inp.dispatchEvent(new Event("change"));
+    });
   });
   inp.addEventListener("input",maj);inp.addEventListener("change",maj);
   r.maj=maj;
