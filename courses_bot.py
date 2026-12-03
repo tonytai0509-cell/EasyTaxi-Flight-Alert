@@ -1334,8 +1334,8 @@ $("dem").addEventListener("click",function(){tap();majJour(true);});
 
 /* Adresses : suggestions (facultatives, on peut toujours écrire librement) */
 function suggestions(idInput,idListe){
-  var inp=$(idInput),liste=$(idListe),minuteur=null,ctl=null;
-  function cacher(){liste.style.display="none";liste.innerHTML="";}
+  var inp=$(idInput),liste=$(idListe),minuteur=null,ctl=null,appui=null;
+  function cacher(){liste.style.display="none";liste.innerHTML="";appui=null;}
   function libelle(f){
     var p=f.properties||{};
     var principal=p.name||p.street||"";
@@ -1368,7 +1368,18 @@ function suggestions(idInput,idListe){
       var d=document.createElement("div");
       d.appendChild(document.createTextNode(l.principal));
       if(l.lieu){var s=document.createElement("small");s.textContent=l.lieu;d.appendChild(s);}
-      d.addEventListener("pointerdown",function(e){e.preventDefault();inp.value=l.texte;cacher();tap();});
+      /* Une adresse n'est choisie que sur un vrai appui (doigt posé puis levé sans bouger) :
+         faire défiler la page avec le doigt posé sur la liste ne choisit plus rien. */
+      d.addEventListener("pointerdown",function(e){appui={x:e.clientX,y:e.clientY,t:Date.now()};});
+      d.addEventListener("pointerup",function(e){
+        if(!appui)return;
+        var bouge=Math.abs(e.clientY-appui.y)>8||Math.abs(e.clientX-appui.x)>8,long=Date.now()-appui.t>600;
+        appui=null;
+        if(bouge||long)return;
+        inp.value=l.texte;cacher();tap();
+      });
+      d.addEventListener("pointercancel",function(){appui=null;});
+      d.addEventListener("mousedown",function(e){e.preventDefault();});
       liste.appendChild(d);
     });
     liste.style.display="block";
@@ -1393,7 +1404,10 @@ function suggestions(idInput,idListe){
     if(q.length<3)return;
     minuteur=setTimeout(function(){chercher(q);},260);
   });
-  inp.addEventListener("blur",function(){setTimeout(cacher,150);});
+  inp.addEventListener("blur",function(){setTimeout(function(){if(!appui)cacher();},250);});
+  /* Dès qu'on fait défiler la page, la liste se ferme : elle ne gêne plus pour descendre. */
+  window.addEventListener("scroll",function(){if(liste.style.display==="block"&&!appui)cacher();},{passive:true});
+  liste.addEventListener("touchmove",function(){appui=null;cacher();},{passive:true});
 }
 suggestions("depart","liste-depart");
 suggestions("arrivee","liste-arrivee");
