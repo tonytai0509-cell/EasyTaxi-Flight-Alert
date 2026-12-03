@@ -68,7 +68,8 @@ RELANCES_MAX = 2
 # Course « maintenant » : minuteur de 60 s affiché dans la bulle, mis à jour toutes les 5 s
 # (pas à la seconde : Telegram freine un bot qui modifie trop souvent ses messages).
 MINUTEUR_SECONDES = 60
-MINUTEUR_PAS = 5
+MINUTEUR_PAS = 5          # 1 ou 2 courses en cours de minuteur
+MINUTEUR_PAS_CHARGE = 10  # 3 courses ou plus en même temps : moins de mises à jour
 EXPIRATION_MINUTES = int(os.getenv("COURSES_EXPIRATION_MINUTES", "120"))
 WIZARD_TIMEOUT_SECONDES = int(os.getenv("COURSES_WIZARD_TIMEOUT", "180"))
 CONSERVATION_JOURS = 7
@@ -694,13 +695,14 @@ def niveau_relance(c):
     return state.get("lots", {}).get(c["lot"], {}).get("relance", 0)
 
 
-def minuteur(c, now=None):
-    """Secondes restantes (par pas de 5), 0 si le délai est écoulé, None si pas de minuteur."""
+def minuteur(c, now=None, pas=None):
+    """Secondes restantes (par pas de 5 ou 10), 0 si le délai est écoulé, None si pas de minuteur."""
+    pas = pas or state.get("minuteur_pas") or MINUTEUR_PAS
     if (c["statut"] != "open" or str(c.get("heure", "")).lower() != "maintenant" or c.get("caree")
             or c.get("demain") or c.get("tirage") or not c.get("lot")):
         return None
     reste = MINUTEUR_SECONDES - ((now or time.time()) - c["cree_ts"])
-    return max(0, -(-int(reste) // MINUTEUR_PAS) * MINUTEUR_PAS) if reste > 0 else 0
+    return max(0, -(-int(reste) // pas) * pas) if reste > 0 else 0
 
 
 def boucle_minuteurs():
@@ -710,6 +712,10 @@ def boucle_minuteurs():
         try:
             with LOCK:
                 now = time.time()
+                # Plusieurs courses en compte à rebours : un pas de 10 s pour ne pas se faire freiner par Telegram.
+                actives = sum(1 for c in state["courses"].values()
+                              if minuteur(c, now, MINUTEUR_PAS) not in (None, 0))
+                state["minuteur_pas"] = MINUTEUR_PAS_CHARGE if actives >= 3 else MINUTEUR_PAS
                 for lot, info in list(state.get("lots", {}).items()):
                     courses = courses_lot(lot)
                     valeurs = [minuteur(c, now) for c in courses]
