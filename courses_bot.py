@@ -2720,16 +2720,8 @@ def maintenance():
     """Saisies abandonnées, rappels, expiration, nettoyage. Retourne True si l'état a changé."""
     change = False
     now = time.time()
-    # Chaque matin (6 h), les boutons du bas sont reposés pour tout le monde.
-    maintenant = datetime.now(TZ)
-    jour = maintenant.strftime("%Y-%m-%d")
-    if maintenant.hour >= 6 and state.get("clavier_jour") != jour:
-        envoyer_clavier()
-        change = True
-    if WEB_CHAT_ID and maintenant.hour >= 6 and state.setdefault("claviers_jour", {}).get(WEB_CHAT_ID) != jour:
-        with dans(WEB_CHAT_ID):
-            envoyer_clavier()
-        change = True
+    # Plus de message « Boutons actifs » chaque matin : le clavier fixe reste affiché.
+    # Si les boutons disparaissent chez quelqu'un, /clavier les repose.
     for uid, inv in list(state["invitations"].items()):
         if now - inv["ts"] > INVITATION_SECONDS:
             supprimer(inv["id"], inv.get("chat"))
@@ -2917,12 +2909,11 @@ def main():
     demarrer_serveur_web()
     logger.info("Bot de courses démarré.")
     try:
-        # Avec la mémoire (volume Railway), pas de message « Boutons actifs » à chaque redémarrage :
-        # seulement s'il n'a pas déjà été posé aujourd'hui (sinon, celui de 6 h suffit).
-        jour = datetime.now(TZ).strftime("%Y-%m-%d")
-        if state.get("clavier_jour") != jour:
+        # Le message « Boutons actifs » n'est posé que s'il n'existe pas encore dans le groupe
+        # (première mise en route) ; ensuite, seulement à la demande avec /clavier.
+        if not state.get("bouton_id"):
             envoyer_clavier()
-        if WEB_CHAT_ID and state.setdefault("claviers_jour", {}).get(WEB_CHAT_ID) != jour:
+        if WEB_CHAT_ID and not state.setdefault("boutons", {}).get(WEB_CHAT_ID):
             with dans(WEB_CHAT_ID):
                 envoyer_clavier()
     except Exception:
