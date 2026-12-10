@@ -2171,6 +2171,22 @@ def traiter_message_groupe(m):
     if commande in ("/clavier", "/start"):
         supprimer(m["message_id"])
         envoyer_clavier()
+    elif commande == "/clavierdiscret":
+        # Essai : repose les boutons puis efface le message au bout de 5 s,
+        # pour vérifier si les boutons restent affichés chez les chauffeurs.
+        supprimer(m["message_id"])
+        mid = envoyer(
+            "Boutons actifs en bas de l'écran.",
+            reply_markup={
+                "keyboard": [[{"text": BOUTON_DONNER}, {"text": BOUTON_LIBRE}]],
+                "resize_keyboard": True,
+                "is_persistent": True,
+            },
+            silencieux=True,
+        )
+        if mid:
+            chat = groupe()
+            threading.Timer(5, supprimer, args=(mid, chat)).start()
     elif commande == "/epingle":
         supprimer(m["message_id"])
         state.setdefault("epingles", {}).pop(groupe(), None)
