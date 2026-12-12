@@ -999,7 +999,10 @@ def callback_tableau(cb_id, user, uid, nom, action, ref):
                     "caree": f"📲 Sur Caree par {c.get('caree_par') or '?'}"}.get(c["statut"], "Clôturée")
         alerte(cb_id, fiche(info, c))
         return
-    annuler = uid == c["donneur_id"] or (time.time() - _mode_annuler.get(uid, 0) < ANNULATION_SECONDES and est_admin(uid))
+    # Sur un tirage, le donneur peut aussi s'inscrire : son appui l'inscrit (au lieu de « prise ailleurs »).
+    # Pour la marquer prise ailleurs, un admin passe par « 🤝 Ailleurs ».
+    annuler = (uid == c["donneur_id"] and not c.get("tirage")) \
+        or (time.time() - _mode_annuler.get(uid, 0) < ANNULATION_SECONDES and est_admin(uid))
     if annuler:
         # Un seul appui ; une erreur se corrige en retouchant « 🤝 Ailleurs » (la course redevient libre).
         _mode_annuler.pop(uid, None)
