@@ -2142,8 +2142,124 @@ def message_prive(m):
             **({"reply_markup": {"inline_keyboard": [boutons]}} if boutons else {}))
 
 
+# --------------------------------------------------------------------------- anti-liens
+# Protection contre les liens piégés (« rejoignez notre nouveau groupe » qui vole les comptes) :
+# dans tout groupe où le bot est admin, un message d'un non-admin qui contient un lien est
+# supprimé tout de suite. Seuls les liens Google Maps et Waze (adresses) sont autorisés.
+
+RE_LIEN = re.compile(
+    r"(?:https?://|tg://|www\.)\S+"
+    r"|\b(?:t|telegram)\.(?:me|dog)/\S+"
+    r"|\b[a-z0-9][a-z0-9-]{1,62}\.(?:com|fr|net|org|io|me|ly|xyz|link|app|site|online|info|ru|top|click|live|shop|cc|co|biz|club|pro|vip|icu|store|tk|gg|to|su|win|bio)\b(?:/\S*)?",
+    re.I,
+)
+_ADMINS_CACHE = {}
+_ALERTES_LIENS = {}
+
+
+def _hote(lien):
+    lien = lien.strip().strip("()[]<>\"'.,;!?")
+    if not re.match(r"^[a-z][a-z0-9+.-]*://", lien, re.I):
+        lien = "https://" + lien
+    try:
+        return (urllib.parse.urlsplit(lien).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def _lien_autorise(lien):
+    """Google Maps (maps.google.*, google.*/maps, maps.app.goo.gl, goo.gl/maps) et Waze."""
+    l = lien.strip()
+    if l.lower().startswith("tg://"):
+        return False
+    h = _hote(l)
+    if not h:
+        return False
+    if re.search(r"(?:^|\.)waze\.com$", h) or h == "maps.app.goo.gl" or h.startswith("maps.google."):
+        return True
+    chemin = l.lower().split(h, 1)[-1]
+    if re.match(r"^(?:www\.)?google\.[a-z.]{2,6}$", h) and chemin.startswith("/maps"):
+        return True
+    if h == "goo.gl" and chemin.startswith("/maps"):
+        return True
+    return False
+
+
+def liens_du_message(m):
+    """Tous les liens d'un message : texte, légende, liens cachés derrière un mot, boutons."""
+    liens = []
+    for champ_txt, champ_ent in (("text", "entities"), ("caption", "caption_entities")):
+        txt = m.get(champ_txt) or ""
+        for e in m.get(champ_ent) or []:
+            if e.get("type") == "text_link" and e.get("url"):
+                liens.append(e["url"])
+            elif e.get("type") == "url":
+                # Les positions Telegram comptent en UTF-16.
+                brut = txt.encode("utf-16-le")
+                liens.append(brut[e["offset"] * 2:(e["offset"] + e["length"]) * 2].decode("utf-16-le", "ignore"))
+        liens.extend(x.group(0) for x in RE_LIEN.finditer(txt))
+    for ligne in (m.get("reply_markup") or {}).get("inline_keyboard") or []:
+        for b in ligne:
+            if b.get("url"):
+                liens.append(b["url"])
+    return liens
+
+
+def admin_du_chat(uid, chat_id):
+    cle = (str(chat_id), str(uid))
+    v = _ADMINS_CACHE.get(cle)
+    if v and time.time() - v[1] < 600:
+        return v[0]
+    ok = statut_membre(uid, chat_id).get("status") in ("creator", "administrator")
+    _ADMINS_CACHE[cle] = (ok, time.time())
+    return ok
+
+
+def garde_liens(m):
+    """Supprime un message à lien interdit. Retourne True si le message a été supprimé."""
+    chat = m.get("chat") or {}
+    chat_id = chat.get("id")
+    user = m.get("from") or {}
+    if not chat_id or chat.get("type") not in ("group", "supergroup"):
+        return False
+    # Message posté au nom du groupe (admin anonyme) : autorisé.
+    if (m.get("sender_chat") or {}).get("id") == chat_id:
+        return False
+    liens = [l for l in liens_du_message(m) if not _lien_autorise(l)]
+    if not liens:
+        return False
+    if user.get("id") and admin_du_chat(user["id"], chat_id):
+        return False
+    d = api("deleteMessage", chat_id=chat_id, message_id=m.get("message_id"))
+    if not d.get("ok"):
+        logger.warning(f"Lien interdit non supprimé dans {chat.get('title')} (le bot doit être admin avec « Supprimer des messages »)")
+        return False
+    nom = nom_affiche(user) if user else (m.get("sender_chat") or {}).get("title", "?")
+    logger.info(f"Lien interdit supprimé dans {chat.get('title')} : {nom}")
+    avert = api("sendMessage", chat_id=chat_id, parse_mode="HTML", disable_notification=True,
+                text=f"🔒 {echapper(nom)}, les liens sont interdits dans ce groupe (sauf Google Maps et Waze). Message supprimé.")
+    mid = (avert.get("result") or {}).get("message_id")
+    if mid:
+        threading.Timer(10, supprimer, args=(mid, chat_id)).start()
+    # Alerte privée aux admins (une fois toutes les 5 minutes par personne et par groupe).
+    cle = (str(chat_id), str(user.get("id")))
+    if time.time() - _ALERTES_LIENS.get(cle, 0) > 300:
+        _ALERTES_LIENS[cle] = time.time()
+        texte = (f"⚠️ <b>Lien bloqué</b> dans « {echapper(chat.get('title') or '')} » : message de "
+                 f"<b>{echapper(nom)}</b> supprimé.\nS'il s'agit d'un lien « nouveau groupe », ce compte est "
+                 f"sûrement piraté : bannissez-le temporairement et prévenez la personne.")
+        for a in (api("getChatAdministrators", chat_id=chat_id).get("result") or []):
+            au = a.get("user") or {}
+            if not au.get("is_bot") and au.get("id"):
+                api("sendMessage", chat_id=au["id"], text=texte, parse_mode="HTML",
+                    link_preview_options={"is_disabled": True})
+    return True
+
+
 def traiter_message(m):
     chat = m.get("chat", {})
+    if garde_liens(m):
+        return
     if m.get("location"):
         traiter_position(m)
         return
@@ -2729,6 +2845,8 @@ def traiter_update(u):
         traiter_message(u["message"])
     elif u.get("edited_message"):
         em = u["edited_message"]
+        if garde_liens(em):
+            return
         if em.get("location"):
             traiter_position(em, edite=True)
 
