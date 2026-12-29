@@ -2200,8 +2200,18 @@ def liens_du_message(m):
         liens.extend(x.group(0) for x in RE_LIEN.finditer(txt))
     for ligne in (m.get("reply_markup") or {}).get("inline_keyboard") or []:
         for b in ligne:
-            if b.get("url"):
-                liens.append(b["url"])
+            for u in (b.get("url"), (b.get("web_app") or {}).get("url"), (b.get("login_url") or {}).get("url")):
+                if u:
+                    liens.append(u)
+            if b.get("callback_game") is not None:
+                liens.append("tg://jeu")
+    # Aperçu de lien « caché » (carte avec bouton « Lancer » d'une mini-appli, lien invisible dans le texte).
+    apercu = (m.get("link_preview_options") or {}).get("url")
+    if apercu:
+        liens.append(apercu)
+    # Messages envoyés « via » un bot (cartes de mini-applis, jeux) : traités comme des liens.
+    if m.get("via_bot") and (m.get("reply_markup") or m.get("game")):
+        liens.append("tg://via_bot")
     return liens
 
 
